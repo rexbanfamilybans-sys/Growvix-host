@@ -441,48 +441,10 @@ const Dashboard = () => {
 
     setIsUploading(true);
 
+    const formData = new FormData();
+    formData.append('file', file);
+
     try {
-      // 1. Try to get Cloudinary signature for direct upload (Vercel-friendly)
-      const sigResponse = await fetch('/api/auth/cloudinary-signature');
-      const sigData = await sigResponse.json();
-
-      if (sigData.signature && sigData.cloud_name) {
-        // Direct upload to Cloudinary
-        const formData = new FormData();
-        formData.append('file', file);
-        formData.append('api_key', sigData.api_key);
-        formData.append('timestamp', sigData.timestamp);
-        formData.append('signature', sigData.signature);
-        formData.append('upload_preset', sigData.upload_preset);
-
-        const cloudinaryUrl = `https://api.cloudinary.com/v1_1/${sigData.cloud_name}/auto/upload`;
-        const uploadResponse = await fetch(cloudinaryUrl, {
-          method: 'POST',
-          body: formData,
-        });
-
-        if (uploadResponse.ok) {
-          const uploadData = await uploadResponse.json();
-          // Save metadata to our database
-          await fetch('/api/files/metadata', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              original_name: file.name,
-              mime_type: file.type,
-              size: file.size,
-              url: uploadData.secure_url,
-              filename: uploadData.public_id
-            }),
-          });
-          await fetchFiles();
-          return;
-        }
-      }
-
-      // 2. Fallback to local server upload (for Cloud Run or small files)
-      const formData = new FormData();
-      formData.append('file', file);
       const response = await fetch('/api/upload', {
         method: 'POST',
         body: formData,
@@ -493,15 +455,6 @@ const Dashboard = () => {
       }
     } catch (error) {
       console.error('Upload failed:', error);
-      // If Cloudinary failed, try fallback immediately if not already tried
-      try {
-        const formData = new FormData();
-        formData.append('file', file);
-        await fetch('/api/upload', { method: 'POST', body: formData });
-        await fetchFiles();
-      } catch (fallbackError) {
-        console.error('Fallback upload also failed:', fallbackError);
-      }
     } finally {
       setIsUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
