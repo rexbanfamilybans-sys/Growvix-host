@@ -6,6 +6,7 @@ import mysql from 'mysql2/promise';
 import multer from 'multer';
 import fs from 'fs-extra';
 import cors from 'cors';
+import { v2 as cloudinary } from 'cloudinary';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -22,7 +23,17 @@ const dbConfig = {
   user: process.env.DB_USER || 'primekha_growvix',
   password: process.env.DB_PASS || ']3hpSDijXE+=6Jm{',
   database: process.env.DB_NAME || 'primekha_growvix',
+  ssl: {
+    rejectUnauthorized: false
+  }
 };
+
+// Configure Cloudinary
+cloudinary.config({
+  cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+  api_key: process.env.CLOUDINARY_API_KEY,
+  api_secret: process.env.CLOUDINARY_API_SECRET,
+});
 
 let pool: mysql.Pool;
 
@@ -80,6 +91,22 @@ async function startServer() {
   app.use(cors());
   app.use(express.json());
 
+  // Cloudinary Signature for Direct Client-side Upload (No Limit on Vercel)
+  app.get('/api/auth/cloudinary-signature', (req, res) => {
+    const timestamp = Math.round(new Date().getTime() / 1000);
+    const signature = cloudinary.utils.api_sign_request(
+      { timestamp, upload_preset: process.env.CLOUDINARY_UPLOAD_PRESET },
+      process.env.CLOUDINARY_API_SECRET!
+    );
+    res.json({ 
+      signature, 
+      timestamp, 
+      cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+      api_key: process.env.CLOUDINARY_API_KEY,
+      upload_preset: process.env.CLOUDINARY_UPLOAD_PRESET
+    });
+  });
+
   // API Routes
   app.post('/api/upload', upload.single('file'), async (req, res) => {
     try {
@@ -105,6 +132,30 @@ async function startServer() {
       });
     } catch (error) {
       console.error('Upload error:', error);
+      res.status(500).json({ error: 'Failed to save file metadata' });
+    }
+  });
+
+  // Save metadata for external storage (Cloudinary/S3)
+  app.post('/api/files/metadata', async (req, res) => {
+    try {
+      const { original_name, mime_type, size, url, filename } = req.body;
+      
+      const [result] = await pool.execute(
+        'INSERT INTO files (filename, original_name, mime_type, size, url) VALUES (?, ?, ?, ?, ?)',
+        [filename || original_name, original_name, mime_type, size, url]
+      );
+
+      res.json({ 
+        id: (result as any).insertId,
+        filename: filename || original_name,
+        original_name,
+        mime_type,
+        size,
+        url
+      });
+    } catch (error) {
+      console.error('Metadata save error:', error);
       res.status(500).json({ error: 'Failed to save file metadata' });
     }
   });
